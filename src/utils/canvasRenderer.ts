@@ -1,0 +1,517 @@
+import {
+  DAYS_ORDER,
+  DayCode,
+  ExportConfig,
+  Subject,
+} from "@/src/types/schedule";
+import {
+  ASPECT_RATIOS,
+  BLOCK_COLORS,
+  WALLPAPER_THEMES,
+} from "@/src/utils/themes";
+import { formatTime12, timeToMinutes } from "@/src/utils/time";
+
+export interface RenderOptions {
+  subjects: Subject[];
+  config: ExportConfig;
+  conflictingIds?: Set<string>;
+  /** When true, hides the clock safe-zone guide and renders at full export resolution. */
+  isExport?: boolean;
+  /** Optional custom font family for canvas text. */
+  fontFamily?: string;
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  if (!text || maxWidth <= 8 || maxLines <= 0) return [];
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  let current = "";
+
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const test = current ? `${current} ${word}` : word;
+    if (ctx.measureText(test).width <= maxWidth) {
+      current = test;
+    } else {
+      if (current) {
+        lines.push(current);
+        current = word;
+        if (lines.length >= maxLines) break;
+      } else {
+        // Single long word: truncate with ellipsis
+        let truncated = word;
+        while (
+          truncated.length > 1 &&
+          ctx.measureText(`${truncated}…`).width > maxWidth
+        ) {
+          truncated = truncated.slice(0, -1);
+        }
+        lines.push(`${truncated}…`);
+        current = "";
+        if (lines.length >= maxLines) break;
+      }
+    }
+  }
+
+  if (current && lines.length < maxLines) {
+    lines.push(current);
+  } else if (current && lines.length === maxLines) {
+    // Append ellipsis to last line if words remain
+    let last = lines[maxLines - 1];
+    while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) {
+      last = last.slice(0, -1);
+    }
+    if (!last.endsWith("…")) {
+      lines[maxLines - 1] = `${last}…`;
+    }
+  }
+
+  return lines;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return hex;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export function renderWallpaperToCanvas(
+  canvas: HTMLCanvasElement,
+  options: RenderOptions
+): void {
+  const {
+    subjects,
+    config,
+    conflictingIds = new Set<string>(),
+    isExport = false,
+    fontFamily = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+  } = options;
+
+  const preset = ASPECT_RATIOS[config.aspectRatio];
+  const theme = WALLPAPER_THEMES[config.themeId];
+  const W = preset.width;
+  const H = preset.height;
+  const isLandscape = W > H;
+
+  if (canvas.width !== W || canvas.height !== H) {
+    canvas.width = W;
+    canvas.height = H;
+  }
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  ctx.save();
+  ctx.clearRect(0, 0, W, H);
+
+  // 1. Background gradient
+  const bgGrad = ctx.createLinearGradient(0, 0, W * 0.35, H);
+  bgGrad.addColorStop(0, theme.background);
+  bgGrad.addColorStop(1, theme.backgroundGradientTo);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle decorative ambient glow
+  const glow = ctx.createRadialGradient(
+    W * 0.85,
+    H * 0.12,
+    W * 0.02,
+    W * 0.85,
+    H * 0.12,
+    W * 0.65
+  );
+  glow.addColorStop(0, hexToRgba(theme.accent, theme.isDark ? 0.14 : 0.08));
+  glow.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+
+  const padX = Math.round(W * (isLandscape ? 0.04 : 0.048));
+  const topSafeY = Math.round(H * preset.clockSafeZoneRatio);
+  const bottomSafeY = Math.round(H * (1 - preset.bottomSafeZoneRatio));
+
+  // 2. Lockscreen Clock Safe Zone Guide (preview only, never exported)
+  if (!isExport && config.showClockSafeZone && !isLandscape) {
+    const safePad = Math.round(W * 0.06);
+    const safeH = Math.max(80, topSafeY - safePad * 0.9);
+    ctx.save();
+    ctx.strokeStyle = hexToRgba(theme.accent, 0.75);
+    ctx.lineWidth = 3;
+    ctx.setLineDash([12, 10]);
+    drawRoundedRect(ctx, safePad, safePad * 0.65, W - safePad * 2, safeH, 28);
+    ctx.stroke();
+
+    ctx.fillStyle = hexToRgba(theme.accent, 0.08);
+    ctx.fill();
+
+    // Mock lockscreen date & time
+    ctx.setLineDash([]);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = hexToRgba(theme.headerText, 0.55);
+    ctx.font = `600 ${Math.round(W * 0.028)}px ${fontFamily}`;
+    ctx.fillText("FRI, SEP 18  •  LOCKSCREEN CLOCK SAFE ZONE", W / 2, safePad * 0.65 + safeH * 0.24);
+
+    ctx.fillStyle = hexToRgba(theme.headerText, 0.42);
+    ctx.font = `700 ${Math.round(W * 0.15)}px ${fontFamily}`;
+    ctx.fillText("9:41", W / 2, safePad * 0.65 + safeH * 0.64);
+    ctx.restore();
+  }
+
+  // 3. Header Section (below clock safe zone)
+  const headerTop = topSafeY + Math.round(H * 0.01);
+  const headerHeight = Math.round(H * (isLandscape ? 0.09 : 0.055));
+
+  ctx.save();
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const headerText = config.headerText.trim();
+  if (headerText) {
+    const headerFontSize = Math.round(
+      (isLandscape ? H * 0.036 : W * 0.038) * Math.min(1.15, config.fontScale)
+    );
+    ctx.font = `800 ${headerFontSize}px ${fontFamily}`;
+    ctx.fillStyle = theme.headerText;
+    ctx.fillText(headerText, padX, headerTop + headerHeight * 0.42);
+  }
+
+  // Subtle FSUU / u-grid pill on the right of the header
+  const badgeText = "FSUU • u-grid";
+  const badgeFontSize = Math.round(isLandscape ? H * 0.019 : W * 0.023);
+  ctx.font = `700 ${badgeFontSize}px ${fontFamily}`;
+  const badgeTextW = ctx.measureText(badgeText).width;
+  const badgePadX = Math.round(badgeFontSize * 0.85);
+  const badgeH = Math.round(badgeFontSize * 1.9);
+  const badgeW = badgeTextW + badgePadX * 2;
+  const badgeX = W - padX - badgeW;
+  const badgeY = headerTop + headerHeight * 0.42 - badgeH / 2;
+
+  drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, badgeH / 2);
+  ctx.fillStyle = theme.dayHeaderBg;
+  ctx.fill();
+  ctx.fillStyle = theme.dayHeaderText;
+  ctx.textAlign = "center";
+  ctx.fillText(badgeText, badgeX + badgeW / 2, badgeY + badgeH / 2 + 1);
+  ctx.restore();
+
+  // 4. Determine active days & time range
+  const hasSaturday = subjects.some((s) => s.days.includes("S"));
+  const activeDays: DayCode[] = hasSaturday
+    ? DAYS_ORDER
+    : ["M", "T", "W", "Th", "F"];
+
+  let minMin = 7 * 60; // 7:00 AM default
+  let maxMin = 17 * 60; // 5:00 PM default
+
+  if (subjects.length > 0) {
+    let earliest = 24 * 60;
+    let latest = 0;
+    for (const s of subjects) {
+      const st = timeToMinutes(s.startTime);
+      const en = timeToMinutes(s.endTime);
+      if (st < earliest) earliest = st;
+      if (en > latest) latest = en;
+    }
+    minMin = Math.floor(earliest / 60) * 60;
+    maxMin = Math.ceil(latest / 60) * 60;
+    if (maxMin - minMin < 180) {
+      maxMin = Math.min(22 * 60, minMin + 180);
+    }
+  }
+
+  const totalMinutes = Math.max(60, maxMin - minMin);
+
+  // 5. Grid Geometry
+  const gridTop = headerTop + headerHeight + Math.round(H * 0.012);
+  const availableGridHeight = Math.max(240, bottomSafeY - gridTop);
+  const scaledGridHeight = Math.min(
+    availableGridHeight,
+    availableGridHeight * Math.min(1.0, config.rowHeightScale)
+  );
+  const dayHeaderH = Math.round(isLandscape ? H * 0.05 : W * 0.058);
+  const timeColW = Math.round(isLandscape ? W * 0.055 : W * 0.095);
+  const gridLeft = padX + timeColW;
+  const gridWidth = W - padX - gridLeft;
+  const colW = gridWidth / activeDays.length;
+  const bodyTop = gridTop + dayHeaderH + Math.round(H * 0.006);
+  const bodyHeight = Math.max(160, scaledGridHeight - dayHeaderH - Math.round(H * 0.006));
+
+  // Surface container behind grid
+  ctx.save();
+  drawRoundedRect(
+    ctx,
+    padX - 8,
+    gridTop - 6,
+    W - padX * 2 + 16,
+    dayHeaderH + bodyHeight + 20,
+    24
+  );
+  ctx.fillStyle = theme.surface;
+  ctx.fill();
+  ctx.restore();
+
+  // 6. Day Column Headers
+  const dayFontSize = Math.round(
+    (isLandscape ? H * 0.024 : W * 0.03) * config.fontScale
+  );
+  ctx.save();
+  ctx.font = `800 ${dayFontSize}px ${fontFamily}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  activeDays.forEach((day, idx) => {
+    const cx = gridLeft + idx * colW;
+    const pillPad = Math.round(colW * 0.08);
+    drawRoundedRect(ctx, cx + pillPad, gridTop + 2, colW - pillPad * 2, dayHeaderH - 4, 14);
+    ctx.fillStyle = theme.dayHeaderBg;
+    ctx.fill();
+
+    ctx.fillStyle = theme.dayHeaderText;
+    ctx.fillText(day, cx + colW / 2, gridTop + dayHeaderH / 2 + 1);
+  });
+  ctx.restore();
+
+  // 7. Time Axis & Grid Lines
+  const startHour = Math.floor(minMin / 60);
+  const endHour = Math.ceil(maxMin / 60);
+  const timeFontSize = Math.round(
+    (isLandscape ? H * 0.017 : W * 0.022) * config.fontScale
+  );
+
+  ctx.save();
+  ctx.font = `600 ${timeFontSize}px ${fontFamily}`;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+
+  for (let hr = startHour; hr <= endHour; hr++) {
+    const minsFromStart = hr * 60 - minMin;
+    const y = bodyTop + (minsFromStart / totalMinutes) * bodyHeight;
+
+    // Hour label
+    const label = formatTime12(`${String(hr).padStart(2, "0")}:00`, true);
+    ctx.fillStyle = theme.subText;
+    ctx.fillText(label, gridLeft - Math.round(W * 0.014), y);
+
+    if (config.showGridLines) {
+      ctx.strokeStyle = theme.gridLine;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(gridLeft, y);
+      ctx.lineTo(gridLeft + gridWidth, y);
+      ctx.stroke();
+    }
+  }
+
+  if (config.showGridLines) {
+    for (let idx = 0; idx <= activeDays.length; idx++) {
+      const x = gridLeft + idx * colW;
+      ctx.strokeStyle = theme.gridLine;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x, bodyTop);
+      ctx.lineTo(x, bodyTop + bodyHeight);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  // 8. Subject Blocks
+  const cardGapX = Math.max(4, Math.round(colW * 0.045));
+  const cardRadius = isLandscape ? 12 : 16;
+
+  for (const subject of subjects) {
+    const sStart = timeToMinutes(subject.startTime);
+    const sEnd = timeToMinutes(subject.endTime);
+    if (sEnd <= sStart) continue;
+
+    const palette = BLOCK_COLORS[subject.color] ?? BLOCK_COLORS.royal;
+    const isConflicting = conflictingIds.has(subject.id);
+
+    const y1 = bodyTop + ((sStart - minMin) / totalMinutes) * bodyHeight + 2;
+    const y2 = bodyTop + ((sEnd - minMin) / totalMinutes) * bodyHeight - 2;
+    const cardH = Math.max(28, y2 - y1);
+
+    for (const day of subject.days) {
+      const dayIdx = activeDays.indexOf(day);
+      if (dayIdx === -1) continue;
+
+      const x = gridLeft + dayIdx * colW + cardGapX;
+      const cardW = colW - cardGapX * 2;
+
+      ctx.save();
+
+      // Card fill with configurable opacity
+      drawRoundedRect(ctx, x, y1, cardW, cardH, cardRadius);
+      ctx.fillStyle = hexToRgba(palette.bg, config.cardOpacity);
+      ctx.fill();
+
+      // Card border (highlight conflicts in Amber/Red)
+      ctx.lineWidth = isConflicting ? 3.5 : 2;
+      ctx.strokeStyle = isConflicting
+        ? "#ffba00"
+        : hexToRgba(palette.border, Math.min(1, config.cardOpacity + 0.1));
+      ctx.stroke();
+
+      // Clip text inside card
+      ctx.clip();
+
+      // Left accent bar
+      ctx.fillStyle = isConflicting ? "#ffba00" : palette.accent;
+      ctx.fillRect(x, y1, Math.max(5, Math.round(cardW * 0.055)), cardH);
+
+      // Card text layout
+      const innerPadX = Math.max(10, Math.round(cardW * 0.1));
+      const innerPadY = Math.max(6, Math.round(cardH * 0.08));
+      const textMaxW = cardW - innerPadX * 1.4;
+      let cursorY = y1 + innerPadY;
+
+      const baseScale = config.fontScale * (isLandscape ? 0.85 : 1);
+      const codeSize = Math.round((isLandscape ? 20 : 25) * baseScale);
+      const metaSize = Math.round((isLandscape ? 15 : 19) * baseScale);
+      const titleSize = Math.round((isLandscape ? 14 : 18) * baseScale);
+
+      ctx.fillStyle = palette.text;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+
+      // Subject Code
+      ctx.font = `800 ${codeSize}px ${fontFamily}`;
+      const codeLines = wrapLines(ctx, subject.code, textMaxW, 1);
+      for (const line of codeLines) {
+        ctx.fillText(line, x + innerPadX, cursorY);
+        cursorY += codeSize * 1.15;
+      }
+
+      // Subject Title (optional)
+      if (config.showTitle && subject.title && cursorY + titleSize < y1 + cardH - 6) {
+        ctx.font = `600 ${titleSize}px ${fontFamily}`;
+        ctx.fillStyle = hexToRgba(palette.text, 0.92);
+        const remainingH = y1 + cardH - cursorY - innerPadY;
+        const maxTitleLines = remainingH > titleSize * 3.5 ? 2 : 1;
+        const titleLines = wrapLines(ctx, subject.title, textMaxW, maxTitleLines);
+        for (const line of titleLines) {
+          if (cursorY + titleSize > y1 + cardH - 4) break;
+          ctx.fillText(line, x + innerPadX, cursorY);
+          cursorY += titleSize * 1.15;
+        }
+      }
+
+      // Time range if vertical space permits
+      if (cursorY + metaSize * 1.2 < y1 + cardH - 6) {
+        ctx.font = `600 ${Math.max(12, metaSize - 2)}px ${fontFamily}`;
+        ctx.fillStyle = hexToRgba(palette.text, 0.82);
+        const timeStr = `${formatTime12(subject.startTime, true)}–${formatTime12(
+          subject.endTime,
+          true
+        )}`;
+        const timeLines = wrapLines(ctx, timeStr, textMaxW, 1);
+        for (const line of timeLines) {
+          ctx.fillText(line, x + innerPadX, cursorY + 2);
+          cursorY += metaSize * 1.15;
+        }
+      }
+
+      // Room (optional)
+      if (config.showRoom && subject.room && cursorY + metaSize < y1 + cardH - 4) {
+        ctx.font = `700 ${metaSize}px ${fontFamily}`;
+        ctx.fillStyle = palette.text;
+        const roomLines = wrapLines(ctx, subject.room, textMaxW, 1);
+        for (const line of roomLines) {
+          ctx.fillText(line, x + innerPadX, cursorY + 2);
+          cursorY += metaSize * 1.15;
+        }
+      }
+
+      // Instructor (optional)
+      if (
+        config.showInstructor &&
+        subject.instructor &&
+        cursorY + metaSize < y1 + cardH - 4
+      ) {
+        ctx.font = `500 ${Math.max(12, metaSize - 2)}px ${fontFamily}`;
+        ctx.fillStyle = hexToRgba(palette.text, 0.85);
+        const instLines = wrapLines(ctx, subject.instructor, textMaxW, 1);
+        for (const line of instLines) {
+          ctx.fillText(line, x + innerPadX, cursorY + 2);
+          cursorY += metaSize * 1.15;
+        }
+      }
+
+      ctx.restore();
+    }
+  }
+
+  // 9. Empty state message if no subjects
+  if (subjects.length === 0) {
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = hexToRgba(theme.headerText, 0.55);
+    ctx.font = `700 ${Math.round(W * 0.036)}px ${fontFamily}`;
+    ctx.fillText("No classes added yet", gridLeft + gridWidth / 2, bodyTop + bodyHeight * 0.45);
+    ctx.font = `500 ${Math.round(W * 0.025)}px ${fontFamily}`;
+    ctx.fillStyle = hexToRgba(theme.subText, 0.7);
+    ctx.fillText(
+      "Add a subject or tap Load Sample Schedule",
+      gridLeft + gridWidth / 2,
+      bodyTop + bodyHeight * 0.52
+    );
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+/** Renders an offscreen high-res canvas and triggers PNG download. */
+export function exportWallpaperPng(
+  subjects: Subject[],
+  config: ExportConfig,
+  conflictingIds: Set<string>,
+  fontFamily?: string
+): void {
+  const offscreen = document.createElement("canvas");
+  renderWallpaperToCanvas(offscreen, {
+    subjects,
+    config,
+    conflictingIds,
+    isExport: true,
+    fontFamily,
+  });
+
+  offscreen.toBlob((blob) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "UrianGrid-wallpaper.png";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, "image/png");
+}

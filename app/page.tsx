@@ -1,69 +1,175 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import React, { useState } from "react";
+import { Subject } from "@/src/types/schedule";
+import { useScheduleStore } from "@/src/hooks/useScheduleStore";
+import { Wordmark } from "@/src/components/Wordmark";
+import { ScheduleForm } from "@/src/components/ScheduleForm";
+import { SubjectList } from "@/src/components/SubjectList";
+import { ThemeToolbar } from "@/src/components/ThemeToolbar";
+import { WallpaperPreview } from "@/src/components/WallpaperPreview";
+import { exportWallpaperPng } from "@/src/utils/canvasRenderer";
+
+type MobileTab = "editor" | "customize" | "preview";
+
+export default function HomePage() {
+  const {
+    subjects,
+    config,
+    isHydrated,
+    conflicts,
+    conflictingSubjectIds,
+    addSubject,
+    updateSubject,
+    deleteSubject,
+    loadSampleSchedule,
+    clearAllSubjects,
+    updateConfig,
+    exportScheduleCode,
+    importScheduleCode,
+  } = useScheduleStore();
+
+  const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
+  const [mobileTab, setMobileTab] = useState<MobileTab>("editor");
+
+  const handleSaveSubject = (data: Omit<Subject, "id">, editingId?: string) => {
+    if (editingId) {
+      updateSubject(editingId, data);
+      setEditingSubject(null);
+    } else {
+      addSubject(data);
+    }
+  };
+
+  const handleDeleteSubject = (id: string) => {
+    deleteSubject(id);
+    if (editingSubject?.id === id) {
+      setEditingSubject(null);
+    }
+  };
+
+  const handleClearAll = () => {
+    clearAllSubjects();
+    setEditingSubject(null);
+  };
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+    <div className="min-h-screen flex flex-col bg-[#090b10] text-white">
+      {/* Navbar */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#090b10]/95 backdrop-blur-sm">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <Wordmark />
+
+          <button
+            type="button"
+            onClick={() =>
+              exportWallpaperPng(subjects, config, conflictingSubjectIds)
+            }
+            className="px-3.5 py-1.5 rounded-lg bg-[#004be4] hover:bg-[#ffba00] hover:text-[#090b10] text-white font-semibold text-xs sm:text-sm transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#ffba00]"
           >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+            Export PNG
+          </button>
         </div>
+
+        {/* Mobile Tab Bar */}
+        <div className="lg:hidden border-t border-white/10 px-4 py-2 grid grid-cols-3 gap-1.5 bg-[#0d111a]">
+          {(
+            [
+              {
+                id: "editor",
+                label: isHydrated ? `Classes (${subjects.length})` : "Classes",
+              },
+              { id: "customize", label: "Theme & Size" },
+              { id: "preview", label: "Preview" },
+            ] as const
+          ).map((tab) => {
+            const active = mobileTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMobileTab(tab.id)}
+                className={`py-2 px-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  active
+                    ? "bg-[#004be4] text-white shadow-sm"
+                    : "text-slate-400 hover:text-white hover:bg-white/5"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      {/* Main Split Workspace */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7">
+        {!isHydrated ? (
+          <div className="py-20 text-center text-sm text-slate-400">
+            Loading your UrianGrid workspace...
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left / Editor & Customization Column */}
+            <div className="lg:col-span-6 xl:col-span-6 space-y-5">
+              <div
+                className={
+                  mobileTab === "editor" ? "space-y-5" : "hidden lg:block lg:space-y-5"
+                }
+              >
+                <ScheduleForm
+                  key={editingSubject?.id ?? "new"}
+                  existingSubjects={subjects}
+                  editingSubject={editingSubject}
+                  onSave={handleSaveSubject}
+                  onCancelEdit={() => setEditingSubject(null)}
+                />
+
+                <SubjectList
+                  subjects={subjects}
+                  conflicts={conflicts}
+                  conflictingIds={conflictingSubjectIds}
+                  editingId={editingSubject?.id ?? null}
+                  onEdit={(subj) => setEditingSubject(subj)}
+                  onDelete={handleDeleteSubject}
+                  onLoadSample={loadSampleSchedule}
+                  onClearAll={handleClearAll}
+                  onExportCode={exportScheduleCode}
+                  onImportCode={importScheduleCode}
+                />
+              </div>
+
+              <div
+                className={
+                  mobileTab === "customize" ? "block" : "hidden lg:block"
+                }
+              >
+                <ThemeToolbar config={config} onChange={updateConfig} />
+              </div>
+            </div>
+
+            {/* Right / Live Lockscreen Preview Column */}
+            <div
+              className={`lg:col-span-6 xl:col-span-6 lg:sticky lg:top-20 ${
+                mobileTab === "preview" ? "block" : "hidden lg:block"
+              }`}
+            >
+              <WallpaperPreview
+                subjects={subjects}
+                config={config}
+                conflictingIds={conflictingSubjectIds}
+              />
+            </div>
+          </div>
+        )}
       </main>
+
+      {/* Footer */}
+      <footer className="border-t border-white/10 py-4 px-4 text-center text-xs text-slate-500">
+        UrianGrid (<span className="text-slate-300 font-semibold">u-grid</span>) •
+        Built for Father Saturnino Urios University (FSUU) students • 100%
+        client-side
+      </footer>
     </div>
   );
 }
