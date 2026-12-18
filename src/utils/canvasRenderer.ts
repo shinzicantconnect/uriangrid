@@ -265,7 +265,7 @@ export function renderWallpaperToCanvas(
 
   // 5. Grid Geometry
   const timeFontSize = Math.round(
-    (isLandscape ? H * 0.017 : W * 0.021) * config.fontScale
+    (isLandscape ? H * 0.016 : W * 0.02) * config.fontScale
   );
   const gridTop = headerTop + headerHeight + Math.round(H * 0.012);
   const surfaceBottomPad = Math.round(timeFontSize * 1.45);
@@ -277,7 +277,7 @@ export function renderWallpaperToCanvas(
     totalHours * (isLandscape ? 120 : 185) * config.rowHeightScale
   );
   const dayHeaderH = Math.round(isLandscape ? H * 0.05 : W * 0.058);
-  const timeColW = Math.round(isLandscape ? W * 0.068 : W * 0.125);
+  const timeColW = Math.round(isLandscape ? W * 0.08 : W * 0.145);
   const gridLeft = padX + timeColW;
   const gridWidth = W - padX - gridLeft;
   const colW = gridWidth / activeDays.length;
@@ -326,33 +326,45 @@ export function renderWallpaperToCanvas(
   });
   ctx.restore();
 
-  // 7. Time Axis & Grid Lines
-  const startHour = Math.floor(minMin / 60);
-  const endHour = Math.ceil(maxMin / 60);
+  // 7. Time Axis & Grid Lines (including :00 and :30 minute marks)
+  const showHalfHours = totalHours <= 10;
+  const stepMins = showHalfHours ? 30 : 60;
 
   ctx.save();
-  ctx.font = `600 ${timeFontSize}px ${fontFamily}`;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
 
-  for (let hr = startHour; hr <= endHour; hr++) {
-    const minsFromStart = hr * 60 - minMin;
+  for (let m = minMin; m <= maxMin; m += stepMins) {
+    const minsFromStart = m - minMin;
     const y = bodyTop + (minsFromStart / totalMinutes) * bodyHeight;
+    const hr = Math.floor(m / 60);
+    const min = m % 60;
+    const isHalfHour = min !== 0;
 
-    // Clear 12-hour axis label (e.g. "8 AM", "12 PM")
     const h12 = hr % 12 || 12;
     const period = hr >= 12 && hr < 24 ? "PM" : "AM";
-    const label = `${h12} ${period}`;
-    ctx.fillStyle = theme.subText;
+    const label = `${h12}:${String(min).padStart(2, "0")} ${period}`;
+
+    ctx.font = `${isHalfHour ? 500 : 600} ${
+      isHalfHour ? Math.round(timeFontSize * 0.88) : timeFontSize
+    }px ${fontFamily}`;
+    ctx.fillStyle = isHalfHour
+      ? hexToRgba(theme.subText, 0.72)
+      : theme.subText;
     ctx.fillText(label, gridLeft - Math.round(W * 0.014), y);
 
     if (config.showGridLines) {
-      ctx.strokeStyle = theme.gridLine;
-      ctx.lineWidth = 1.5;
+      ctx.save();
+      ctx.strokeStyle = isHalfHour
+        ? hexToRgba(theme.gridLine, 0.5)
+        : theme.gridLine;
+      ctx.lineWidth = isHalfHour ? 1 : 1.5;
+      if (isHalfHour) ctx.setLineDash([6, 6]);
       ctx.beginPath();
       ctx.moveTo(gridLeft, y);
       ctx.lineTo(gridLeft + gridWidth, y);
       ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -369,28 +381,44 @@ export function renderWallpaperToCanvas(
   }
   ctx.restore();
 
-  // 8. Subject Blocks
-  const cardGapX = Math.max(4, Math.round(colW * 0.045));
+  // 8. Subject Blocks (lay out per-day so overlapping subjects render side-by-side)
+  const cardGapX = Math.max(4, Math.round(colW * 0.04));
   const cardRadius = isLandscape ? 12 : 16;
 
-  for (const subject of subjects) {
-    const sStart = timeToMinutes(subject.startTime);
-    const sEnd = timeToMinutes(subject.endTime);
-    if (sEnd <= sStart) continue;
+  for (let dayIdx = 0; dayIdx < activeDays.length; dayIdx++) {
+    const day = activeDays[dayIdx];
+    const daySubjects = subjects
+      .filter((s) => s.days.includes(day) && timeToMinutes(s.endTime) > timeToMinutes(s.startTime))
+      .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
 
-    const palette = BLOCK_COLORS[subject.color] ?? BLOCK_COLORS.royal;
-    const isConflicting = conflictingIds.has(subject.id);
+    for (let idx = 0; idx < daySubjects.length; idx++) {
+      const subject = daySubjects[idx];
+      const sStart = timeToMinutes(subject.startTime);
+      const sEnd = timeToMinutes(subject.endTime);
 
-    const y1 = bodyTop + ((sStart - minMin) / totalMinutes) * bodyHeight + 2;
-    const y2 = bodyTop + ((sEnd - minMin) / totalMinutes) * bodyHeight - 2;
-    const cardH = Math.max(28, y2 - y1);
+      // Find all subjects on this day that overlap with this subject to split column width
+      const overlappingGroup = daySubjects.filter((other) => {
+        const oStart = timeToMinutes(other.startTime);
+        const oEnd = timeToMinutes(other.endTime);
+        return Math.max(sStart, oStart) < Math.min(sEnd, oEnd);
+      });
+      const slotCount = Math.max(1, overlappingGroup.length);
+      const slotIndex = Math.max(
+        0,
+        overlappingGroup.findIndex((o) => o.id === subject.id)
+      );
 
-    for (const day of subject.days) {
-      const dayIdx = activeDays.indexOf(day);
-      if (dayIdx === -1) continue;
+      const palette = BLOCK_COLORS[subject.color] ?? BLOCK_COLORS.royal;
+      const isConflicting = conflictingIds.has(subject.id);
 
-      const x = gridLeft + dayIdx * colW + cardGapX;
-      const cardW = colW - cardGapX * 2;
+      const y1 = bodyTop + ((sStart - minMin) / totalMinutes) * bodyHeight + 2;
+      const y2 = bodyTop + ((sEnd - minMin) / totalMinutes) * bodyHeight - 2;
+      const cardH = Math.max(28, y2 - y1);
+
+      const usableColW = colW - cardGapX * 2;
+      const innerGap = slotCount > 1 ? 4 : 0;
+      const cardW = (usableColW - innerGap * (slotCount - 1)) / slotCount;
+      const x = gridLeft + dayIdx * colW + cardGapX + slotIndex * (cardW + innerGap);
 
       ctx.save();
 

@@ -74,18 +74,25 @@ function Time12Picker({
           ))}
         </select>
 
-        <button
-          type="button"
-          onClick={() =>
-            onChange({
-              ...value,
-              period: value.period === "AM" ? "PM" : "AM",
-            })
-          }
-          className="rounded-lg bg-[#090b10] border border-white/15 px-2 py-2 text-sm font-bold text-[#ffba00] hover:bg-white/5 focus:outline-none focus:ring-2 focus:ring-[#ffba00] transition"
-        >
-          {value.period}
-        </button>
+        <div className="grid grid-cols-2 rounded-lg bg-[#090b10] border border-white/15 p-0.5">
+          {(["AM", "PM"] as const).map((p) => {
+            const active = value.period === p;
+            return (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onChange({ ...value, period: p })}
+                className={`rounded-md py-1.5 text-xs font-bold transition cursor-pointer ${
+                  active
+                    ? "bg-[#ffba00] text-[#090b10]"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {p}
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -308,6 +315,26 @@ export function ScheduleForm({
         <Time12Picker label="Start Time" value={start12} onChange={setStart12} />
         <Time12Picker label="End Time" value={end12} onChange={setEnd12} />
       </div>
+
+      {/* Early-AM / Midnight sanity hint */}
+      {start12.period === "AM" && (start12.hour12 === 12 || start12.hour12 < 6) && (
+        <div className="rounded-lg bg-white/5 border border-white/10 px-3 py-2 text-xs text-slate-300 flex items-center justify-between gap-2">
+          <span>
+            Start time is{" "}
+            <strong className="text-white">
+              {start12.hour12}:{String(start12.minute).padStart(2, "0")} AM
+            </strong>{" "}
+            ({start12.hour12 === 12 ? "midnight" : "early morning"}). Did you mean PM?
+          </span>
+          <button
+            type="button"
+            onClick={() => setStart12((prev) => ({ ...prev, period: "PM" }))}
+            className="shrink-0 px-2.5 py-1 rounded-md bg-[#ffba00] text-[#090b10] font-bold text-xs cursor-pointer hover:bg-[#e5a800] transition"
+          >
+            Switch to PM
+          </button>
+        </div>
+      )}
 
       {/* Block Color Tag */}
       <div>
