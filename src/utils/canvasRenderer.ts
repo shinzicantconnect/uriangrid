@@ -169,17 +169,33 @@ export function renderWallpaperToCanvas(
     ctx.fillStyle = hexToRgba(theme.accent, 0.08);
     ctx.fill();
 
-    // Mock lockscreen date & time
+    // Live lockscreen date & time preview
+    const now = new Date();
+    const dateLabel = now
+      .toLocaleDateString("en-US", {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+      })
+      .toUpperCase();
+    const hrs12 = now.getHours() % 12 || 12;
+    const mins2 = String(now.getMinutes()).padStart(2, "0");
+    const clockLabel = `${hrs12}:${mins2}`;
+
     ctx.setLineDash([]);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = hexToRgba(theme.headerText, 0.55);
-    ctx.font = `600 ${Math.round(W * 0.028)}px ${fontFamily}`;
-    ctx.fillText("FRI, SEP 18  •  LOCKSCREEN CLOCK SAFE ZONE", W / 2, safePad * 0.65 + safeH * 0.24);
+    ctx.font = `600 ${Math.round(W * 0.026)}px ${fontFamily}`;
+    ctx.fillText(
+      `${dateLabel}  •  LOCKSCREEN CLOCK SAFE ZONE`,
+      W / 2,
+      safePad * 0.65 + safeH * 0.24
+    );
 
-    ctx.fillStyle = hexToRgba(theme.headerText, 0.42);
+    ctx.fillStyle = hexToRgba(theme.headerText, 0.45);
     ctx.font = `700 ${Math.round(W * 0.15)}px ${fontFamily}`;
-    ctx.fillText("9:41", W / 2, safePad * 0.65 + safeH * 0.64);
+    ctx.fillText(clockLabel, W / 2, safePad * 0.65 + safeH * 0.64);
     ctx.restore();
   }
 
@@ -239,36 +255,50 @@ export function renderWallpaperToCanvas(
     }
     minMin = Math.floor(earliest / 60) * 60;
     maxMin = Math.ceil(latest / 60) * 60;
-    if (maxMin - minMin < 180) {
-      maxMin = Math.min(22 * 60, minMin + 180);
+    if (maxMin - minMin < 300) {
+      maxMin = Math.min(22 * 60, minMin + 300);
     }
   }
 
   const totalMinutes = Math.max(60, maxMin - minMin);
+  const totalHours = totalMinutes / 60;
 
   // 5. Grid Geometry
+  const timeFontSize = Math.round(
+    (isLandscape ? H * 0.017 : W * 0.021) * config.fontScale
+  );
   const gridTop = headerTop + headerHeight + Math.round(H * 0.012);
-  const availableGridHeight = Math.max(240, bottomSafeY - gridTop);
-  const scaledGridHeight = Math.min(
-    availableGridHeight,
-    availableGridHeight * Math.min(1.0, config.rowHeightScale)
+  const surfaceBottomPad = Math.round(timeFontSize * 1.45);
+  const availableGridHeight = Math.max(
+    240,
+    bottomSafeY - gridTop - surfaceBottomPad - 12
+  );
+  const maxBodyHeight = Math.round(
+    totalHours * (isLandscape ? 120 : 185) * config.rowHeightScale
   );
   const dayHeaderH = Math.round(isLandscape ? H * 0.05 : W * 0.058);
-  const timeColW = Math.round(isLandscape ? W * 0.055 : W * 0.095);
+  const timeColW = Math.round(isLandscape ? W * 0.068 : W * 0.125);
   const gridLeft = padX + timeColW;
   const gridWidth = W - padX - gridLeft;
   const colW = gridWidth / activeDays.length;
-  const bodyTop = gridTop + dayHeaderH + Math.round(H * 0.006);
-  const bodyHeight = Math.max(160, scaledGridHeight - dayHeaderH - Math.round(H * 0.006));
+  const bodyTop = gridTop + dayHeaderH + Math.round(H * 0.01);
+  const targetGridBodyH =
+    availableGridHeight * Math.min(1.0, config.rowHeightScale) -
+    dayHeaderH -
+    Math.round(H * 0.01);
+  const bodyHeight = Math.max(
+    160,
+    Math.min(targetGridBodyH, maxBodyHeight)
+  );
 
-  // Surface container behind grid
+  // Surface container behind grid (with proper bottom padding so last hour label stays inside)
   ctx.save();
   drawRoundedRect(
     ctx,
     padX - 8,
     gridTop - 6,
     W - padX * 2 + 16,
-    dayHeaderH + bodyHeight + 20,
+    dayHeaderH + Math.round(H * 0.01) + bodyHeight + surfaceBottomPad + 6,
     24
   );
   ctx.fillStyle = theme.surface;
@@ -299,9 +329,6 @@ export function renderWallpaperToCanvas(
   // 7. Time Axis & Grid Lines
   const startHour = Math.floor(minMin / 60);
   const endHour = Math.ceil(maxMin / 60);
-  const timeFontSize = Math.round(
-    (isLandscape ? H * 0.017 : W * 0.022) * config.fontScale
-  );
 
   ctx.save();
   ctx.font = `600 ${timeFontSize}px ${fontFamily}`;
@@ -312,8 +339,10 @@ export function renderWallpaperToCanvas(
     const minsFromStart = hr * 60 - minMin;
     const y = bodyTop + (minsFromStart / totalMinutes) * bodyHeight;
 
-    // Hour label
-    const label = formatTime12(`${String(hr).padStart(2, "0")}:00`, true);
+    // Clear 12-hour axis label (e.g. "8 AM", "12 PM")
+    const h12 = hr % 12 || 12;
+    const period = hr >= 12 && hr < 24 ? "PM" : "AM";
+    const label = `${h12} ${period}`;
     ctx.fillStyle = theme.subText;
     ctx.fillText(label, gridLeft - Math.round(W * 0.014), y);
 
@@ -399,12 +428,20 @@ export function renderWallpaperToCanvas(
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
 
-      // Subject Code
-      ctx.font = `800 ${codeSize}px ${fontFamily}`;
+      // Subject Code (auto-fit down to 15px if needed so codes don't clip prematurely)
+      let fittedCodeSize = codeSize;
+      ctx.font = `800 ${fittedCodeSize}px ${fontFamily}`;
+      while (
+        fittedCodeSize > 15 &&
+        ctx.measureText(subject.code).width > textMaxW
+      ) {
+        fittedCodeSize -= 1;
+        ctx.font = `800 ${fittedCodeSize}px ${fontFamily}`;
+      }
       const codeLines = wrapLines(ctx, subject.code, textMaxW, 1);
       for (const line of codeLines) {
         ctx.fillText(line, x + innerPadX, cursorY);
-        cursorY += codeSize * 1.15;
+        cursorY += fittedCodeSize * 1.18;
       }
 
       // Subject Title (optional)
@@ -425,10 +462,16 @@ export function renderWallpaperToCanvas(
       if (cursorY + metaSize * 1.2 < y1 + cardH - 6) {
         ctx.font = `600 ${Math.max(12, metaSize - 2)}px ${fontFamily}`;
         ctx.fillStyle = hexToRgba(palette.text, 0.82);
-        const timeStr = `${formatTime12(subject.startTime, true)}–${formatTime12(
-          subject.endTime,
-          true
+        const fullTimeStr = `${formatTime12(subject.startTime)}–${formatTime12(
+          subject.endTime
         )}`;
+        const timeStr =
+          ctx.measureText(fullTimeStr).width <= textMaxW
+            ? fullTimeStr
+            : `${formatTime12(subject.startTime, true)}–${formatTime12(
+                subject.endTime,
+                true
+              )}`;
         const timeLines = wrapLines(ctx, timeStr, textMaxW, 1);
         for (const line of timeLines) {
           ctx.fillText(line, x + innerPadX, cursorY + 2);
