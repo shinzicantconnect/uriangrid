@@ -8,13 +8,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  BlockColorId,
   DAYS_ORDER,
   DayCode,
   ExportConfig,
   ScheduleConflict,
   Subject,
 } from "@/src/types/schedule";
-import { detectConflicts } from "@/src/utils/time";
+import { BLOCK_COLOR_LIST } from "@/src/utils/themes";
+import { detectConflicts, minutesToTime24, timeToMinutes } from "@/src/utils/time";
 
 const STORAGE_KEY_SUBJECTS = "uriangrid:v1:subjects";
 const STORAGE_KEY_CONFIG = "uriangrid:v1:config";
@@ -273,21 +275,37 @@ export function useScheduleStore() {
   }, [conflicts]);
 
   const exportScheduleCode = useCallback((): string => {
-    const payload: SharePayloadV1 = {
-      v: 1,
-      headerText: config.headerText,
-      subjects: subjects.map((s) => ({
-        c: s.code,
-        t: s.title,
-        d: s.days,
-        s: s.startTime,
-        e: s.endTime,
-        r: s.room,
-        ...(s.instructor ? { i: s.instructor } : {}),
-        col: s.color,
-      })),
-    };
-    return `UG1:${encodeUtf8Base64(JSON.stringify(payload))}`;
+    const clean = (v?: string) => (v ?? "").replace(/[\t\r\n]+/g, " ").trim();
+    const lines: string[] = [clean(config.headerText)];
+
+    for (const s of subjects) {
+      let dayMask = 0;
+      for (const d of s.days) {
+        const idx = DAYS_ORDER.indexOf(d);
+        if (idx >= 0) dayMask |= 1 << idx;
+      }
+      const startB36 = timeToMinutes(s.startTime).toString(36);
+      const endB36 = timeToMinutes(s.endTime).toString(36);
+      const colorIdx = Math.max(
+        0,
+        BLOCK_COLOR_LIST.findIndex((c) => c.id === s.color)
+      );
+
+      lines.push(
+        [
+          clean(s.code),
+          clean(s.title),
+          dayMask.toString(36),
+          startB36,
+          endB36,
+          clean(s.room),
+          clean(s.instructor),
+          colorIdx.toString(36),
+        ].join("\t")
+      );
+    }
+
+    return `UG2:${encodeUtf8Base64(lines.join("\n"))}`;
   }, [subjects, config.headerText]);
 
   const importScheduleCode = useCallback(
@@ -298,6 +316,57 @@ export function useScheduleStore() {
       }
 
       try {
+        if (trimmed.startsWith("UG2:")) {
+          const decoded = decodeUtf8Base64(trimmed.slice(4));
+          const lines = decoded.split("\n");
+          if (lines.length < 2) {
+            return { ok: false, error: "The schedule code contains 0 subjects." };
+          }
+          const headerText = lines[0].trim();
+          const imported: Subject[] = [];
+
+          for (let i = 1; i < lines.length; i++) {
+            const line = lines[i];
+            if (!line) continue;
+            const parts = line.split("\t");
+            if (parts.length < 6) continue;
+
+            const [code, title, dayB36, startB36, endB36, room, instructor = "", colorB36 = "0"] = parts;
+            const dayMask = parseInt(dayB36, 36);
+            const startMin = parseInt(startB36, 36);
+            const endMin = parseInt(endB36, 36);
+            const colorIdx = parseInt(colorB36, 36);
+
+            const days: DayCode[] = DAYS_ORDER.filter(
+              (_, bitIdx) => (dayMask & (1 << bitIdx)) !== 0
+            );
+            const color: BlockColorId =
+              BLOCK_COLOR_LIST[colorIdx]?.id ?? "royal";
+
+            imported.push({
+              id: createId(),
+              code: code.trim(),
+              title: title.trim(),
+              days,
+              startTime: minutesToTime24(Number.isNaN(startMin) ? 480 : startMin),
+              endTime: minutesToTime24(Number.isNaN(endMin) ? 540 : endMin),
+              room: room.trim(),
+              instructor: instructor.trim() || undefined,
+              color,
+            });
+          }
+
+          if (imported.length === 0) {
+            return { ok: false, error: "The schedule code contains 0 subjects." };
+          }
+
+          setSubjects(imported);
+          if (headerText) {
+            setConfig((prev) => ({ ...prev, headerText }));
+          }
+          return { ok: true, count: imported.length };
+        }
+
         let parsed: unknown;
         if (trimmed.startsWith("UG1:")) {
           const jsonStr = decodeUtf8Base64(trimmed.slice(4));

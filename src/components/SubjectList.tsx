@@ -155,7 +155,7 @@ export function SubjectList({
                   setImportInput(e.target.value);
                   setImportStatus(null);
                 }}
-                placeholder="Paste UG1:... code here"
+                placeholder="Paste UG2:... or UG1:... code here"
                 className="flex-1 min-w-0 rounded-lg bg-[#111622] border border-white/15 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-[#ffba00]"
               />
               <button
